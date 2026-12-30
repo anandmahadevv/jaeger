@@ -106,7 +106,7 @@ func NewServer(
 	if err != nil {
 		return nil, err
 	}
-	registerGRPCHandlers(grpcServer, querySvc, telset)
+	registerGRPCHandlers(grpcServer, querySvc, options, telset)
 	httpServer, err := createHTTPServer(ctx, querySvc, metricsQuerySvc, options, backendCaps, tm, telset)
 	if err != nil {
 		return nil, err
@@ -123,6 +123,7 @@ func NewServer(
 func registerGRPCHandlers(
 	server *grpc.Server,
 	querySvc *querysvc.QueryService,
+	options *QueryOptions,
 	telset telemetry.Settings,
 ) {
 	reflection.Register(server)
@@ -134,7 +135,10 @@ func registerGRPCHandlers(
 		api_v2.RegisterQueryServiceServer(server, handler)
 		healthServer.SetServingStatus(apiV2QueryServiceName, grpc_health_v1.HealthCheckResponse_SERVING)
 	}
-	api_v3.RegisterQueryServiceServer(server, &apiv3.Handler{QueryService: querySvc})
+	api_v3.RegisterQueryServiceServer(server, &apiv3.Handler{
+		QueryService:        querySvc,
+		MaxTraceIDsPerQuery: options.MaxTraceIDsPerQuery,
+	})
 	api_v3.RegisterCapabilitiesServer(server, &apiv3.CapabilitiesHandler{QueryService: querySvc})
 
 	healthServer.SetServingStatus("jaeger.api_v2.metrics.MetricsQueryService", grpc_health_v1.HealthCheckResponse_SERVING)

@@ -1202,6 +1202,84 @@ func TestGetTraces_LimitsRawTracesOfTheArchive(t *testing.T) {
 	assert.Equal(t, []string{"a[3] [trace has more than 3 spans, showing first 3 spans only]"}, truncationWarnings(chunks))
 }
 
+func TestGetTraces_MaxSpansPerTraceOfTheRequest(t *testing.T) {
+	tests := []struct {
+		name           string
+		operatorLimit  int
+		requestedLimit int
+		want           string
+		wantWarnings   []string
+		wantErr        string
+	}{
+		{
+			name:          "not set",
+			operatorLimit: 3,
+			want:          "a[1 2 3] truncated",
+			wantWarnings:  []string{"a[1] [trace has more than 3 spans, showing first 3 spans only]"},
+		},
+		{
+			name:           "below the limit of the operator",
+			operatorLimit:  3,
+			requestedLimit: 2,
+			want:           "a[1 2] truncated",
+			wantWarnings:   []string{"a[1] [trace has more than 2 spans, showing first 2 spans only]"},
+		},
+		{
+			name:           "equal to the limit of the operator",
+			operatorLimit:  3,
+			requestedLimit: 3,
+			want:           "a[1 2 3] truncated",
+			wantWarnings:   []string{"a[1] [trace has more than 3 spans, showing first 3 spans only]"},
+		},
+		{
+			name:           "one above the limit of the operator",
+			operatorLimit:  3,
+			requestedLimit: 4,
+			wantErr:        "max_spans_per_trace is above the limit of the server: requested 4, the limit is 3",
+		},
+		{
+			name:           "the operator set no limit",
+			requestedLimit: 2,
+			want:           "a[1 2] truncated",
+			wantWarnings:   []string{"a[1] [trace has more than 2 spans, showing first 2 spans only]"},
+		},
+		{
+			name: "neither is set",
+			want: "a[1 2 3 4]",
+		},
+	}
+	for _, storage := range []string{"primary", "archive"} {
+		for _, tt := range tests {
+			t.Run(storage+"/"+tt.name, func(t *testing.T) {
+				reader := &multiBatchReader{
+					fakeReader: &fakeReader{},
+					batches:    [][]ptrace.Traces{{spansOf(traceIDA, 1, 2)}, {spansOf(traceIDA, 3, 4)}},
+				}
+				primaryReader := reader
+				options := QueryServiceOptions{MaxSpansPerTrace: tt.operatorLimit}
+				if storage == "archive" {
+					primaryReader = &multiBatchReader{fakeReader: &fakeReader{}}
+					options.ArchiveTraceReader = reader
+				}
+				chunks, err := jiter.FlattenWithErrors(NewQueryService(primaryReader, nil, options).GetTraces(t.Context(), GetTraceParams{
+					TraceIDs:         []tracestore.GetTraceParams{{TraceID: traceIDA}},
+					MaxSpansPerTrace: tt.requestedLimit,
+				}))
+				if tt.wantErr != "" {
+					require.ErrorIs(t, err, ErrMaxSpansPerTraceTooHigh)
+					require.ErrorIs(t, err, tracestore.ErrInvalidQuery)
+					require.EqualError(t, err, tt.wantErr)
+					return
+				}
+				require.NoError(t, err)
+				require.Len(t, chunks, 1)
+				assert.Equal(t, tt.want, describeChunk(chunks[0]))
+				assert.Equal(t, tt.wantWarnings, truncationWarnings(chunks))
+			})
+		}
+	}
+}
+
 // recordingWriter keeps what it is asked to write.
 type recordingWriter struct {
 	writtenChunks []tracestore.TraceChunk

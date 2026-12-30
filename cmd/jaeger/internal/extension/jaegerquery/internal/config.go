@@ -74,6 +74,9 @@ type QueryOptions struct {
 	// configuration sets it, and ResolvedMaxSpansPerTrace applies DefaultMaxSpansPerTrace otherwise.
 	// A larger trace is truncated. querysvc.QueryServiceOptions.MaxSpansPerTrace says for which loads.
 	MaxSpansPerTrace configoptional.Optional[uint] `mapstructure:"max_spans_per_trace"`
+	// MaxTraceIDsPerQuery is the maximum number of trace IDs in one GetTraces request of api_v3.
+	// A request with more trace IDs is refused.
+	MaxTraceIDsPerQuery int `mapstructure:"max_trace_ids_per_query"`
 	// RequestTimeout is the maximum duration of one request to the query API over HTTP or gRPC.
 	// A client can set a shorter deadline for its request but not a longer one.
 	RequestTimeout time.Duration `mapstructure:"request_timeout"`
@@ -92,13 +95,18 @@ type QueryOptions struct {
 // DefaultMaxSpansPerTrace is the limit on the spans of a trace when neither key is set.
 const DefaultMaxSpansPerTrace = 100000
 
+// DefaultMaxTraceIDsPerQuery is the limit on the trace IDs in one request when
+// max_trace_ids_per_query is not set.
+const DefaultMaxTraceIDsPerQuery = 10000
+
 // DefaultRequestTimeout is the maximum duration of a request when request_timeout is not set.
 const DefaultRequestTimeout = 60 * time.Second
 
 func DefaultQueryOptions() QueryOptions {
 	return QueryOptions{
-		MaxClockSkewAdjust: 0, // disabled by default
-		RequestTimeout:     DefaultRequestTimeout,
+		MaxClockSkewAdjust:  0, // disabled by default
+		MaxTraceIDsPerQuery: DefaultMaxTraceIDsPerQuery,
+		RequestTimeout:      DefaultRequestTimeout,
 		AI: configoptional.Default(jaegerai.Config{
 			AgentURL:            jaegerai.DefaultAgentURL,
 			MaxRequestBodySize:  jaegerai.DefaultMaxRequestBodySize,
@@ -153,6 +161,15 @@ func (c *QueryOptions) ResolvedMaxSpansPerTrace() int {
 		return *v
 	}
 	return DefaultMaxSpansPerTrace
+}
+
+// ValidateMaxTraceIDsPerQuery fails when max_trace_ids_per_query is not above 0, for the reason
+// that ValidateRequestTimeout gives.
+func ValidateMaxTraceIDsPerQuery(c *QueryOptions) error {
+	if c.MaxTraceIDsPerQuery <= 0 {
+		return fmt.Errorf("max_trace_ids_per_query must be above 0, got %d", c.MaxTraceIDsPerQuery)
+	}
+	return nil
 }
 
 // ValidateRequestTimeout fails when request_timeout is not above 0, because every limit of a

@@ -31,6 +31,8 @@ const errorInfoDomain = "jaeger.api_v3"
 type Handler struct {
 	api_v3.UnimplementedQueryServiceServer
 	QueryService QueryService
+	// MaxTraceIDsPerQuery is the largest number of trace IDs in one GetTraces request.
+	MaxTraceIDsPerQuery int
 }
 
 // remove me

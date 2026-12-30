@@ -66,6 +66,9 @@ type GetTraceParams struct {
 	// RawTraces indicates whether to retrieve raw traces.
 	// If set to false, the traces will be adjusted using QueryServiceOptions.Adjuster.
 	RawTraces bool
+	// MaxSpansPerTrace is the limit on spans per trace that the caller asks for. Zero means the
+	// limit of QueryServiceOptions. A value above that limit is refused, unless that limit is 0.
+	MaxSpansPerTrace int
 }
 
 // Pagination asks for one page of a search result and, on continuation, says where the previous
@@ -167,17 +170,21 @@ func NewQueryService(
 //   - The traces are adjusted unless RawTraces is true.
 //   - Archive reader traces (if any) are processed the same way and yielded after
 //     all primary reader traces.
-//   - A trace above MaxSpansPerTrace has Truncated set on its last chunk and a warning on one span:
-//     the first span of an adjusted trace, or the last span of the last chunk of a raw trace. There
-//     is no warning when an interceptor left the last chunk of a raw trace without spans.
+//   - A trace above the limit on spans per trace has Truncated set on its last chunk and a warning
+//     on one span: the first span of an adjusted trace, or the last span of the last chunk of a raw
+//     trace. There is no warning when an interceptor left the last chunk of a raw trace without spans.
 func (qs QueryService) GetTraces(
 	ctx context.Context,
 	params GetTraceParams,
 ) iter.Seq2[[]tracestore.TraceChunk, error] {
-	maxSpansPerTrace := qs.options.MaxSpansPerTrace
-	getTracesIter := qs.loadTraces(ctx, qs.traceReader, params.TraceIDs, maxSpansPerTrace)
-	getTracesIter = qs.interceptTraceResults(ctx, getTracesIter)
 	return func(yield func([]tracestore.TraceChunk, error) bool) {
+		maxSpansPerTrace, err := qs.effectiveMaxSpansPerTrace(params.MaxSpansPerTrace)
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		getTracesIter := qs.loadTraces(ctx, qs.traceReader, params.TraceIDs, maxSpansPerTrace)
+		getTracesIter = qs.interceptTraceResults(ctx, getTracesIter)
 		foundTraceIDs, proceed := qs.receiveTraces(getTracesIter, yield, params.RawTraces, maxSpansPerTrace)
 		if proceed && qs.options.ArchiveTraceReader != nil && !(skipArchiveLookupKey{}).isSet(ctx) {
 			var missingTraceIDs []tracestore.GetTraceParams
@@ -193,6 +200,19 @@ func (qs QueryService) GetTraces(
 			}
 		}
 	}
+}
+
+// effectiveMaxSpansPerTrace returns the limit to apply to a load whose caller asks for
+// requestedLimit. When the operator set no limit, every requested value is accepted.
+func (qs QueryService) effectiveMaxSpansPerTrace(requestedLimit int) (int, error) {
+	operatorLimit := qs.options.MaxSpansPerTrace
+	if requestedLimit <= 0 {
+		return operatorLimit, nil
+	}
+	if requestedLimit > operatorLimit {
+		return 0, fmt.Errorf("%w: requested %d, the limit is %d", ErrMaxSpansPerTraceTooHigh, requestedLimit, operatorLimit)
+	}
+	return requestedLimit, nil
 }
 
 func (qs QueryService) GetServices(ctx context.Context) ([]string, error) {
