@@ -237,7 +237,8 @@ func (h *HTTPGateway) getTrace(w http.ResponseWriter, r *http.Request) {
 		}
 		request.RawTraces = rawTraces
 	}
-	getTracesIter := h.QueryService.GetTraces(r.Context(), request)
+	chunksIter := h.QueryService.GetTraces(r.Context(), request)
+	getTracesIter := querysvc.UnwrapChunksForLegacyEndpoints(chunksIter)
 	trc, err := jiter.FlattenWithErrors(getTracesIter)
 	h.returnTraces(trc, err, w, r)
 }
